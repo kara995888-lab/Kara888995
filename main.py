@@ -1,7 +1,14 @@
 
+
 from flask import Flask, jsonify, request
+from datetime import datetime, timezone
+from threading import Lock
 
 app = Flask(__name__)
+
+# 临时内存数据，服务重启后清空
+group_records = []
+data_lock = Lock()
 
 
 @app.route("/")
@@ -23,5 +30,41 @@ def tbc_test():
     })
 
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=10000)
+@app.route("/group-save", methods=["POST"])
+def group_save():
+    data = request.get_json(silent=True) or {}
+
+    group_name = data.get("group_name")
+    group_id = data.get("group_id")
+
+    if not group_name or not group_id:
+        return jsonify({
+            "status": "error",
+            "message": "group_name and group_id are required"
+        }), 400
+
+    record = {
+        "group_name": str(group_name),
+        "group_id": str(group_id),
+        "test_time": datetime.now(timezone.utc).isoformat()
+    }
+
+    with data_lock:
+        group_records.append(record)
+
+    return jsonify({
+        "status": "ok",
+        "saved": record
+    })
+
+
+@app.route("/group-list", methods=["GET"])
+def group_list():
+    with data_lock:
+        records = list(group_records)
+
+    return jsonify({
+        "status": "ok",
+        "count": len(records),
+        "records": records
+    })
