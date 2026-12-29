@@ -1,10 +1,9 @@
-
 import os
 import asyncio
 import hmac
 from pathlib import Path
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, Response
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
 
@@ -62,6 +61,98 @@ def home():
         "status": "ok",
         "service": "telegram-user-connector"
     })
+
+
+# iPhone 浏览器授权测试页面
+@app.route("/test-auth")
+def test_auth():
+    page = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <meta name="robots" content="noindex,nofollow">
+      <title>Connector Auth Test</title>
+    </head>
+    <body style="font-family:Arial;padding:24px">
+      <h3>Telegram Connector 授权测试</h3>
+
+      <input
+        id="token"
+        type="password"
+        autocomplete="off"
+        placeholder="输入 CONNECTOR_ACCESS_TOKEN"
+        style="width:100%;padding:12px;box-sizing:border-box"
+      >
+
+      <button
+        onclick="testAuth()"
+        style="padding:12px;margin-top:12px"
+      >
+        测试授权
+      </button>
+
+      <pre
+        id="result"
+        style="white-space:pre-wrap;margin-top:20px"
+      ></pre>
+
+      <script>
+      async function testAuth() {
+        const input = document.getElementById("token");
+        const result = document.getElementById("result");
+        const token = input.value.trim();
+
+        if (!token) {
+          result.textContent = "请先输入 Token";
+          return;
+        }
+
+        result.textContent = "正在测试...";
+
+        try {
+          const response = await fetch("/auth/status", {
+            method: "GET",
+            cache: "no-store",
+            headers: {
+              "Authorization": "Bearer " + token
+            }
+          });
+
+          const data = await response.json();
+
+          if (response.status === 200) {
+            result.textContent =
+              "授权成功\\nHTTP 200\\n" +
+              JSON.stringify(data, null, 2);
+          } else if (response.status === 401) {
+            result.textContent =
+              "授权失败：Token 不正确\\nHTTP 401";
+          } else {
+            result.textContent =
+              "接口返回 HTTP " + response.status +
+              "\\n" + JSON.stringify(data, null, 2);
+          }
+
+        } catch (error) {
+          result.textContent = "请求失败：" + error.message;
+        } finally {
+          input.value = "";
+        }
+      }
+      </script>
+    </body>
+    </html>
+    """
+
+    return Response(
+        page,
+        content_type="text/html; charset=utf-8",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff"
+        }
+    )
 
 
 @app.route("/auth/start", methods=["POST"])
