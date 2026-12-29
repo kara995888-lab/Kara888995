@@ -32,6 +32,14 @@ def supabase_request(method, path, **kwargs):
     )
 
     if not response.ok:
+        error_detail = response.text[:1000]
+
+        app.logger.error(
+            "Supabase HTTP error: status=%s, detail=%s",
+            response.status_code,
+            error_detail
+        )
+
         raise RuntimeError(
             f"Supabase request failed: HTTP {response.status_code}"
         )
@@ -219,3 +227,5 @@ def group_delete():
             "status": "error",
             "message": "database delete failed"
         }), 500
+
+
