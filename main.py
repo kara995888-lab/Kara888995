@@ -1,4 +1,3 @@
-
 from flask import Flask, jsonify, request
 from datetime import datetime, timezone
 from threading import Lock
@@ -83,3 +82,35 @@ def group_list():
     })
 
 
+# 按群组ID查询单条资料
+@app.route("/group-get", methods=["GET"])
+def group_get():
+    group_id = request.args.get("group_id")
+
+    if not group_id:
+        return jsonify({
+            "status": "error",
+            "message": "group_id is required"
+        }), 400
+
+    group_id = str(group_id)
+
+    with data_lock:
+        record = next(
+            (
+                item for item in group_records
+                if item["group_id"] == group_id
+            ),
+            None
+        )
+
+    if not record:
+        return jsonify({
+            "status": "error",
+            "message": "group not found"
+        }), 404
+
+    return jsonify({
+        "status": "ok",
+        "record": record
+    })
