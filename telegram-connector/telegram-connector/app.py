@@ -1,3 +1,4 @@
+
 import os
 import asyncio
 import hmac
@@ -9,15 +10,12 @@ from telethon.errors import SessionPasswordNeededError
 
 app = Flask(__name__)
 
-# Telegram API 配置
 API_ID = int(os.environ.get("TG_API_ID", "0"))
 API_HASH = os.environ.get("TG_API_HASH", "")
 ACCESS_TOKEN = os.environ.get("CONNECTOR_ACCESS_TOKEN", "")
 
-# Session 保存目录
 SESSION_DIR = Path(os.environ.get("SESSION_DIR", "/tmp"))
 SESSION_DIR.mkdir(parents=True, exist_ok=True)
-
 SESSION_NAME = str(SESSION_DIR / "telegram_user")
 
 pending = {}
@@ -26,11 +24,7 @@ pending = {}
 def authorized():
     token = request.headers.get("Authorization", "")
     expected = f"Bearer {ACCESS_TOKEN}"
-
-    return (
-        bool(ACCESS_TOKEN)
-        and hmac.compare_digest(token, expected)
-    )
+    return bool(ACCESS_TOKEN) and hmac.compare_digest(token, expected)
 
 
 def check_config():
@@ -40,19 +34,20 @@ def check_config():
 
 async def run_client(action):
     check_config()
-
-    client = TelegramClient(
-        SESSION_NAME,
-        API_ID,
-        API_HASH
-    )
-
+    client = TelegramClient(SESSION_NAME, API_ID, API_HASH)
     await client.connect()
-
     try:
         return await action(client)
     finally:
         await client.disconnect()
+
+
+@app.after_request
+def security_headers(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @app.route("/")
@@ -63,96 +58,176 @@ def home():
     })
 
 
-# iPhone 浏览器授权测试页面
-@app.route("/test-auth")
-def test_auth():
-    page = """
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta name="viewport" content="width=device-width, initial-scale=1">
-      <meta name="robots" content="noindex,nofollow">
-      <title>Connector Auth Test</title>
-    </head>
-    <body style="font-family:Arial;padding:24px">
-      <h3>Telegram Connector 授权测试</h3>
+@app.route("/login")
+def login():
+    page = r"""
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Telegram Connector Login</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    padding: 22px;
+    max-width: 480px;
+    margin: auto;
+    background: #f5f6f8;
+}
+.box {
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+}
+input, button {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 13px;
+    margin-top: 12px;
+    border-radius: 7px;
+    font-size: 16px;
+}
+input {
+    border: 1px solid #ccc;
+}
+button {
+    border: 0;
+    background: #1688e8;
+    color: white;
+}
+#result {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-top: 18px;
+}
+</style>
+</head>
+<body>
+<div class="box">
+<h2>Telegram 用户连接</h2>
 
-      <input
-        id="token"
-        type="password"
-        autocomplete="off"
-        placeholder="输入 CONNECTOR_ACCESS_TOKEN"
-        style="width:100%;padding:12px;box-sizing:border-box"
-      >
+<input id="token" type="password"
+placeholder="Connector Access Token"
+autocomplete="off">
 
-      <button
-        onclick="testAuth()"
-        style="padding:12px;margin-top:12px"
-      >
-        测试授权
-      </button>
+<input id="phone" type="tel"
+placeholder="Telegram 手机号，例如 +855...">
 
-      <pre
-        id="result"
-        style="white-space:pre-wrap;margin-top:20px"
-      ></pre>
+<button onclick="startLogin()">1. 获取验证码</button>
 
-      <script>
-      async function testAuth() {
-        const input = document.getElementById("token");
-        const result = document.getElementById("result");
-        const token = input.value.trim();
+<input id="code" type="text"
+placeholder="输入 Telegram 验证码"
+autocomplete="one-time-code">
 
-        if (!token) {
-          result.textContent = "请先输入 Token";
-          return;
-        }
+<input id="password" type="password"
+placeholder="两步验证密码（如有）"
+autocomplete="off">
 
-        result.textContent = "正在测试...";
+<button onclick="finishLogin()">2. 完成登录</button>
 
-        try {
-          const response = await fetch("/auth/status", {
-            method: "GET",
-            cache: "no-store",
-            headers: {
-              "Authorization": "Bearer " + token
-            }
-          });
+<button onclick="checkStatus()">3. 检查连接状态</button>
 
-          const data = await response.json();
+<pre id="result"></pre>
+</div>
 
-          if (response.status === 200) {
-            result.textContent =
-              "授权成功\\nHTTP 200\\n" +
-              JSON.stringify(data, null, 2);
-          } else if (response.status === 401) {
-            result.textContent =
-              "授权失败：Token 不正确\\nHTTP 401";
-          } else {
-            result.textContent =
-              "接口返回 HTTP " + response.status +
-              "\\n" + JSON.stringify(data, null, 2);
-          }
+<script>
+function getToken() {
+    return document.getElementById("token").value.trim();
+}
 
-        } catch (error) {
-          result.textContent = "请求失败：" + error.message;
-        } finally {
-          input.value = "";
-        }
-      }
-      </script>
-    </body>
-    </html>
-    """
+async function api(path, method, data) {
+    const token = getToken();
 
-    return Response(
-        page,
-        content_type="text/html; charset=utf-8",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff"
-        }
-    )
+    if (!token) {
+        throw new Error("请先输入 Connector Access Token");
+    }
+
+    const response = await fetch(path, {
+        method: method,
+        cache: "no-store",
+        headers: {
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json"
+        },
+        body: data ? JSON.stringify(data) : undefined
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        throw new Error(
+            "HTTP " + response.status + "\n" +
+            JSON.stringify(result, null, 2)
+        );
+    }
+
+    return result;
+}
+
+async function startLogin() {
+    const result = document.getElementById("result");
+    const phone = document.getElementById("phone").value.trim();
+
+    if (!phone) {
+        result.textContent = "请填写 Telegram 手机号";
+        return;
+    }
+
+    result.textContent = "正在请求验证码...";
+
+    try {
+        const data = await api("/auth/start", "POST", {
+            phone: phone
+        });
+
+        result.textContent = JSON.stringify(data, null, 2);
+    } catch (error) {
+        result.textContent = "请求失败：\n" + error.message;
+    }
+}
+
+async function finishLogin() {
+    const result = document.getElementById("result");
+    const code = document.getElementById("code").value.trim();
+    const password = document.getElementById("password").value;
+
+    if (!code) {
+        result.textContent = "请填写 Telegram 验证码";
+        return;
+    }
+
+    result.textContent = "正在完成登录...";
+
+    try {
+        const data = await api("/auth/finish", "POST", {
+            code: code,
+            password: password
+        });
+
+        result.textContent = JSON.stringify(data, null, 2);
+    } catch (error) {
+        result.textContent = "登录失败：\n" + error.message;
+    }
+}
+
+async function checkStatus() {
+    const result = document.getElementById("result");
+    result.textContent = "正在检查...";
+
+    try {
+        const data = await api("/auth/status", "GET");
+        result.textContent = JSON.stringify(data, null, 2);
+    } catch (error) {
+        result.textContent = "检查失败：\n" + error.message;
+    }
+}
+</script>
+</body>
+</html>
+"""
+    return Response(page, content_type="text/html; charset=utf-8")
 
 
 @app.route("/auth/start", methods=["POST"])
@@ -161,7 +236,7 @@ def auth_start():
         return jsonify({"error": "unauthorized"}), 401
 
     data = request.get_json(silent=True) or {}
-    phone = data.get("phone", "").strip()
+    phone = str(data.get("phone", "")).strip()
 
     if not phone:
         return jsonify({"error": "phone_required"}), 400
@@ -171,16 +246,13 @@ def auth_start():
             return {"status": "already_connected"}
 
         sent = await client.send_code_request(phone)
-
         pending["phone"] = phone
         pending["phone_code_hash"] = sent.phone_code_hash
 
         return {"status": "code_requested"}
 
     try:
-        result = asyncio.run(run_client(action))
-        return jsonify(result)
-
+        return jsonify(asyncio.run(run_client(action)))
     except Exception:
         app.logger.exception("Authentication start failed")
         return jsonify({"error": "request_failed"}), 400
@@ -195,8 +267,8 @@ def auth_finish():
         return jsonify({"error": "request_code_first"}), 400
 
     data = request.get_json(silent=True) or {}
-    code = data.get("code", "").strip()
-    password = data.get("password", "")
+    code = str(data.get("code", "")).strip()
+    password = str(data.get("password", ""))
 
     if not code:
         return jsonify({"error": "code_required"}), 400
@@ -208,11 +280,9 @@ def auth_finish():
                 code=code,
                 phone_code_hash=pending["phone_code_hash"]
             )
-
         except SessionPasswordNeededError:
             if not password:
                 return {"status": "password_required"}
-
             await client.sign_in(password=password)
 
         me = await client.get_me()
@@ -225,9 +295,7 @@ def auth_finish():
         }
 
     try:
-        result = asyncio.run(run_client(action))
-        return jsonify(result)
-
+        return jsonify(asyncio.run(run_client(action)))
     except Exception:
         app.logger.exception("Authentication finish failed")
         return jsonify({"error": "authentication_failed"}), 400
@@ -252,7 +320,6 @@ def auth_status():
 
     try:
         return jsonify(asyncio.run(run_client(action)))
-
     except Exception:
         app.logger.exception("Status check failed")
         return jsonify({"error": "status_check_failed"}), 400
