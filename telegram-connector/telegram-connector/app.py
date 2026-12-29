@@ -10,11 +10,13 @@ from telethon.errors import SessionPasswordNeededError
 
 app = Flask(__name__)
 
+# Telegram API 配置
 API_ID = int(os.environ.get("TG_API_ID", "0"))
 API_HASH = os.environ.get("TG_API_HASH", "")
 ACCESS_TOKEN = os.environ.get("CONNECTOR_ACCESS_TOKEN", "")
 
-SESSION_DIR = Path(os.environ.get("SESSION_DIR", "/var/data"))
+# Session 保存目录
+SESSION_DIR = Path(os.environ.get("SESSION_DIR", "/tmp"))
 SESSION_DIR.mkdir(parents=True, exist_ok=True)
 
 SESSION_NAME = str(SESSION_DIR / "telegram_user")
@@ -25,7 +27,11 @@ pending = {}
 def authorized():
     token = request.headers.get("Authorization", "")
     expected = f"Bearer {ACCESS_TOKEN}"
-    return bool(ACCESS_TOKEN) and hmac.compare_digest(token, expected)
+
+    return (
+        bool(ACCESS_TOKEN)
+        and hmac.compare_digest(token, expected)
+    )
 
 
 def check_config():
@@ -83,6 +89,7 @@ def auth_start():
     try:
         result = asyncio.run(run_client(action))
         return jsonify(result)
+
     except Exception:
         app.logger.exception("Authentication start failed")
         return jsonify({"error": "request_failed"}), 400
@@ -100,6 +107,9 @@ def auth_finish():
     code = data.get("code", "").strip()
     password = data.get("password", "")
 
+    if not code:
+        return jsonify({"error": "code_required"}), 400
+
     async def action(client):
         try:
             await client.sign_in(
@@ -107,6 +117,7 @@ def auth_finish():
                 code=code,
                 phone_code_hash=pending["phone_code_hash"]
             )
+
         except SessionPasswordNeededError:
             if not password:
                 return {"status": "password_required"}
@@ -125,6 +136,7 @@ def auth_finish():
     try:
         result = asyncio.run(run_client(action))
         return jsonify(result)
+
     except Exception:
         app.logger.exception("Authentication finish failed")
         return jsonify({"error": "authentication_failed"}), 400
@@ -149,6 +161,14 @@ def auth_status():
 
     try:
         return jsonify(asyncio.run(run_client(action)))
+
     except Exception:
         app.logger.exception("Status check failed")
         return jsonify({"error": "status_check_failed"}), 400
+
+
+if __name__ == "__main__":
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "10000"))
+    )
