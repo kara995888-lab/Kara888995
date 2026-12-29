@@ -1,12 +1,45 @@
+
+import os
+import requests
 from flask import Flask, jsonify, request
 from datetime import datetime, timezone
-from threading import Lock
 
 app = Flask(__name__)
 
-# 临时内存数据，服务重启后清空
-group_records = []
-data_lock = Lock()
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SECRET_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
+
+
+def supabase_request(method, path, **kwargs):
+    if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+        raise RuntimeError("Supabase environment variables are missing")
+
+    headers = {
+        "apikey": SUPABASE_SECRET_KEY,
+        "Authorization": f"Bearer {SUPABASE_SECRET_KEY}",
+        "Content-Type": "application/json"
+    }
+
+    extra_headers = kwargs.pop("headers", {})
+    headers.update(extra_headers)
+
+    response = requests.request(
+        method,
+        f"{SUPABASE_URL}/rest/v1/{path}",
+        headers=headers,
+        timeout=20,
+        **kwargs
+    )
+
+    if not response.ok:
+        raise RuntimeError(
+            f"Supabase request failed: HTTP {response.status_code}"
+        )
+
+    if response.text:
+        return response.json()
+
+    return None
 
 
 @app.route("/")
@@ -49,37 +82,55 @@ def group_save():
         "test_time": datetime.now(timezone.utc).isoformat()
     }
 
-    with data_lock:
-        existing = next(
-            (item for item in group_records
-             if item["group_id"] == group_id),
-            None
+    try:
+        result = supabase_request(
+            "POST",
+            "group_records",
+            params={"on_conflict": "group_id"},
+            json=record,
+            headers={
+                "Prefer": "resolution=merge-duplicates,return=representation"
+            }
         )
 
-        if existing:
-            existing.update(record)
-            action = "updated"
-        else:
-            group_records.append(record)
-            action = "created"
+        return jsonify({
+            "status": "ok",
+            "action": "saved",
+            "saved": result[0] if result else record
+        })
 
-    return jsonify({
-        "status": "ok",
-        "action": action,
-        "saved": record
-    })
+    except Exception:
+        app.logger.exception("Group save failed")
+        return jsonify({
+            "status": "error",
+            "message": "database save failed"
+        }), 500
 
 
 @app.route("/group-list", methods=["GET"])
 def group_list():
-    with data_lock:
-        records = list(group_records)
+    try:
+        records = supabase_request(
+            "GET",
+            "group_records",
+            params={
+                "select": "group_id,group_name,test_time",
+                "order": "test_time.desc"
+            }
+        )
 
-    return jsonify({
-        "status": "ok",
-        "count": len(records),
-        "records": records
-    })
+        return jsonify({
+            "status": "ok",
+            "count": len(records),
+            "records": records
+        })
+
+    except Exception:
+        app.logger.exception("Group list failed")
+        return jsonify({
+            "status": "error",
+            "message": "database query failed"
+        }), 500
 
 
 @app.route("/group-get", methods=["GET"])
@@ -92,30 +143,36 @@ def group_get():
             "message": "group_id is required"
         }), 400
 
-    group_id = str(group_id)
-
-    with data_lock:
-        record = next(
-            (
-                item for item in group_records
-                if item["group_id"] == group_id
-            ),
-            None
+    try:
+        records = supabase_request(
+            "GET",
+            "group_records",
+            params={
+                "select": "group_id,group_name,test_time",
+                "group_id": f"eq.{group_id}",
+                "limit": "1"
+            }
         )
 
-    if not record:
+        if not records:
+            return jsonify({
+                "status": "error",
+                "message": "group not found"
+            }), 404
+
+        return jsonify({
+            "status": "ok",
+            "record": records[0]
+        })
+
+    except Exception:
+        app.logger.exception("Group get failed")
         return jsonify({
             "status": "error",
-            "message": "group not found"
-        }), 404
-
-    return jsonify({
-        "status": "ok",
-        "record": record
-    })
+            "message": "database query failed"
+        }), 500
 
 
-# 按群组ID删除单条资料
 @app.route("/group-delete", methods=["POST"])
 def group_delete():
     data = request.get_json(silent=True) or {}
@@ -127,27 +184,38 @@ def group_delete():
             "message": "group_id is required"
         }), 400
 
-    group_id = str(group_id)
-
-    with data_lock:
-        existing = next(
-            (
-                item for item in group_records
-                if item["group_id"] == group_id
-            ),
-            None
+    try:
+        records = supabase_request(
+            "GET",
+            "group_records",
+            params={
+                "select": "group_id",
+                "group_id": f"eq.{group_id}",
+                "limit": "1"
+            }
         )
 
-        if not existing:
+        if not records:
             return jsonify({
                 "status": "error",
                 "message": "group not found"
             }), 404
 
-        group_records.remove(existing)
+        supabase_request(
+            "DELETE",
+            "group_records",
+            params={"group_id": f"eq.{group_id}"}
+        )
 
-    return jsonify({
-        "status": "ok",
-        "action": "deleted",
-        "deleted_group_id": group_id
-    })
+        return jsonify({
+            "status": "ok",
+            "action": "deleted",
+            "deleted_group_id": str(group_id)
+        })
+
+    except Exception:
+        app.logger.exception("Group delete failed")
+        return jsonify({
+            "status": "error",
+            "message": "database delete failed"
+        }), 500
