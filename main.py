@@ -1,5 +1,4 @@
 
-
 from flask import Flask, jsonify, request
 from datetime import datetime, timezone
 from threading import Lock
@@ -43,17 +42,31 @@ def group_save():
             "message": "group_name and group_id are required"
         }), 400
 
+    group_id = str(group_id)
+
     record = {
         "group_name": str(group_name),
-        "group_id": str(group_id),
+        "group_id": group_id,
         "test_time": datetime.now(timezone.utc).isoformat()
     }
 
     with data_lock:
-        group_records.append(record)
+        existing = next(
+            (item for item in group_records
+             if item["group_id"] == group_id),
+            None
+        )
+
+        if existing:
+            existing.update(record)
+            action = "updated"
+        else:
+            group_records.append(record)
+            action = "created"
 
     return jsonify({
         "status": "ok",
+        "action": action,
         "saved": record
     })
 
@@ -68,3 +81,5 @@ def group_list():
         "count": len(records),
         "records": records
     })
+
+
